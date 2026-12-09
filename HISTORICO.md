@@ -2,6 +2,10 @@
 
 Mais recente primeiro. PATCH a cada envio ao GitHub; MAJOR/MINOR só quando pedido.
 
+## 0.0.11 — 2026-12-09
+
+- Explorador: digitar o começo do nome localiza o primeiro item da lista que começa com ele (como no Explorer do Windows). As letras digitadas em sequência formam o texto ("sys" vai para a primeira tabela sys...), procurado entre os itens do mesmo nível; com uma pasta aberta e selecionada, dentro dela. O texto aparece no canto do explorador enquanto se digita.
+
 ## 0.0.10 — 2026-11-19
 
 - Dicas (tooltips) no padrão BMsoft em todo o app: caixa escura com seta no lugar da dica nativa do navegador.

@@ -842,6 +842,41 @@ export const Arvore = forwardRef<ArvoreApi, { conexoes: Conexao[]; onConexoes: (
     else alternar(no);
   };
 
+  /**
+   * Digitar o nome localiza (como o Explorer do Windows): as letras digitadas em sequência formam o texto, e vai para
+   * o primeiro item da lista cujo nome começa com ele. A lista é a do nó atual (seus irmãos), ou a de dentro dele se
+   * estiver aberto (pasta Tabelas selecionada: procura nas tabelas).
+   */
+  const digitado = useRef({ texto: '', quando: 0 });
+  const [mostrarDigitado, setMostrarDigitado] = useState('');
+  const localizarDigitando = (tecla: string, i: number) => {
+    const agora = Date.now();
+    const d = digitado.current;
+    if (agora - d.quando > 1000) d.texto = '';
+    d.quando = agora;
+    if (!d.texto && tecla === ' ') return;
+    d.texto += tecla.toLowerCase();
+    setMostrarDigitado(d.texto);
+    setTimeout(() => Date.now() - digitado.current.quando >= 1000 && setMostrarDigitado(''), 1000);
+    // O grupo: os filhos do nó atual se ele estiver aberto, senão os irmãos dele
+    let ini = 0, nivel = 0;
+    if (i >= 0) {
+      const v = visiveis[i];
+      if (visiveis[i + 1]?.nivel === v.nivel + 1) {
+        ini = i + 1;
+        nivel = v.nivel + 1;
+      } else {
+        ini = i;
+        nivel = v.nivel;
+        while (ini > 0 && visiveis[ini - 1].nivel >= nivel) ini--;
+      }
+    }
+    for (let k = ini; k < visiveis.length && visiveis[k].nivel >= nivel; k++) {
+      const { no, nivel: n } = visiveis[k];
+      if (n === nivel && (no.nome || no.texto).toLowerCase().startsWith(d.texto)) return selecionar(no.id);
+    }
+  };
+
   const teclar = (e: React.KeyboardEvent) => {
     const i = atual ? visiveis.findIndex((v) => v.no.id === atual.id) : -1;
     if (e.key === 'ArrowDown' && i < visiveis.length - 1) selecionar(visiveis[i + 1].no.id);
@@ -849,6 +884,7 @@ export const Arvore = forwardRef<ArvoreApi, { conexoes: Conexao[]; onConexoes: (
     else if (e.key === 'ArrowRight' && atual && !ehFolha(atual.tipo)) void expandir(atual);
     else if (e.key === 'ArrowLeft' && atual && st.abertos.has(atual.id)) alternar(atual);
     else if (e.key === 'Enter' && atual) abrir(atual);
+    else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) localizarDigitando(e.key, i);
     else return;
     e.preventDefault();
   };
@@ -869,7 +905,7 @@ export const Arvore = forwardRef<ArvoreApi, { conexoes: Conexao[]; onConexoes: (
   const barra = (titulo: string, c: Comando, Icone: LucideIcon) => <BotaoBarra icone={Icone} titulo={titulo} onClick={() => comando(c)} />;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col text-xs">
+    <div className="relative flex-1 min-h-0 flex flex-col text-xs">
       <Barra>
         {barra('Atualizar (Shift+F5)', 'atualizar', RefreshCw)}
         {barra('Excluir conexão', 'excluirConexao', Trash2)}
@@ -954,6 +990,11 @@ export const Arvore = forwardRef<ArvoreApi, { conexoes: Conexao[]; onConexoes: (
           </div>
         )}
       </div>
+      {mostrarDigitado && (
+        <div className="absolute right-2 bottom-2 z-10 px-2 py-1 rounded-md bg-stone-800 text-white text-xs shadow-lg pointer-events-none">
+          Localizar: <b>{mostrarDigitado}</b>
+        </div>
+      )}
       {ocupado && (
         <div className="shrink-0 flex items-center gap-2 px-2 py-1 border-t border-borda bg-fundo2 text-texto2">
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
