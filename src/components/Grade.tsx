@@ -11,7 +11,7 @@
  * Delete deixa a célula nula; Ctrl+C copia a célula.
  */
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, type LucideIcon } from 'lucide-react';
 import type { Valor } from '../lib/api';
 import { base64ParaBytes, milhar, tipoBlob } from '../lib/db';
 import { avisar } from '../lib/avisos';
@@ -40,6 +40,10 @@ export interface GradeApi {
   /** Confirma a célula em edição (o PostEdit do desktop); false se o valor digitado é inválido */
   confirmarEdicao(): boolean;
   foco(): { linha: number; coluna: number } | null;
+  /** Abre o editor da célula em foco (o Edit do DBNavigator); a coluna de check não alterna por aqui */
+  editarFoco(): void;
+  /** Fecha a célula em edição sem aproveitar o que foi digitado (o Esc) */
+  cancelarEdicao(): void;
 }
 
 export interface GradeProps {
@@ -57,6 +61,9 @@ export interface GradeProps {
   classeCelula?: (linha: number, coluna: number) => string | undefined;
   /** Clique no cabeçalho ordena (em memória). Não usar em grade editável paginada. */
   ordenavel?: boolean;
+  /** Ordenação feita por quem usa a grade (no banco): o clique no cabeçalho só avisa a próxima (crescente, decrescente, original) */
+  ordemExterna?: { c: number; desc: boolean } | null;
+  onOrdenar?: (ordem: { c: number; desc: boolean } | null) => void;
   /** Chegou perto do fim da rolagem: hora de buscar mais linhas */
   onFimDaRolagem?: () => void;
   /** Chegou perto do topo e há linhas antes das carregadas (deslocamento > 0): hora de buscar as anteriores */
@@ -71,6 +78,8 @@ export interface GradeProps {
   onUltimo?: () => void;
   /** Texto do rodapé no lugar de "Registro X de N" */
   rodape?: (posicao: number, total: number) => React.ReactNode;
+  /** Botões do rodapé depois de "Registro X de N" e de um "|" (use BotaoRodape) */
+  rodapeAcoes?: React.ReactNode;
   /** Conteúdo à direita no rodapé */
   rodapeExtra?: React.ReactNode;
   vazio?: string;
@@ -148,6 +157,10 @@ export const Grade = forwardRef<GradeApi, GradeProps>(function Grade(props, ref)
   const [foco, setFoco] = useState<{ l: number; c: number } | null>(null);
   const [edicao, setEdicao] = useState<{ l: number; c: number; texto: string } | null>(null);
   const [ordem, setOrdem] = useState<{ c: number; desc: boolean } | null>(null);
+  /** Ordem das colunas na tela, depois de arrastar um título (índices de colunas); null = a original */
+  const [posicoes, setPosicoes] = useState<number[] | null>(null);
+  const arrastada = useRef(-1);
+  const [soltarEm, setSoltarEm] = useState<{ c: number; depois: boolean } | null>(null);
 
   // Larguras: recomeçam do padrão quando o conjunto de colunas muda (outro resultado)
   const assinatura = colunas.map((c) => `${c.titulo}:${c.largura ?? ''}`).join('|');
@@ -157,12 +170,28 @@ export const Grade = forwardRef<GradeApi, GradeProps>(function Grade(props, ref)
     assinaturaAnterior.current = assinatura;
     setLarguras(colunas.map((c) => c.largura ?? LARGURA_PADRAO));
     setOrdem(null);
+    setPosicoes(null);
   }
 
-  const visiveis = useMemo(() => colunas.map((_, i) => i).filter((i) => (larguras[i] ?? LARGURA_PADRAO) >= 0), [colunas, larguras]);
+  const visiveis = useMemo(
+    () => (posicoes?.length === colunas.length ? posicoes : colunas.map((_, i) => i)).filter((i) => (larguras[i] ?? LARGURA_PADRAO) >= 0),
+    [colunas, larguras, posicoes],
+  );
+
+  /** Solta a coluna arrastada antes ou depois de outra (só muda a tela; os índices das colunas continuam os mesmos) */
+  const soltarColuna = (alvo: number, depois: boolean) => {
+    const de = arrastada.current;
+    arrastada.current = -1;
+    setSoltarEm(null);
+    if (de < 0 || de === alvo) return;
+    const lista = (posicoes?.length === colunas.length ? posicoes : colunas.map((_, i) => i)).filter((i) => i !== de);
+    lista.splice(lista.indexOf(alvo) + (depois ? 1 : 0), 0, de);
+    setPosicoes(lista);
+  };
   const duasLinhas = colunas.some((c) => c.subtitulo);
   const alturaCabecalho = duasLinhas ? 40 : ALTURA;
 
+  const ordemVista = props.onOrdenar ? props.ordemExterna : ordem;
   // Ordenação em memória: visao[posição na tela] = índice em linhas
   const visao = useMemo(() => {
     if (!ordem || !ordenavel) return null;
@@ -299,6 +328,10 @@ export const Grade = forwardRef<GradeApi, GradeProps>(function Grade(props, ref)
     },
     confirmarEdicao: confirmar,
     foco: () => (focoValido ? { linha: focoValido.l, coluna: focoValido.c } : null),
+    cancelarEdicao: () => setEdicao(null),
+    editarFoco: () => {
+      if (focoValido && colunas[focoValido.c]?.editor !== 'check') editar(focoValido.l, focoValido.c);
+    },
   }));
 
   const mover = (dl: number, dc: number) => {
@@ -486,13 +519,48 @@ export const Grade = forwardRef<GradeApi, GradeProps>(function Grade(props, ref)
                   <th
                     key={i}
                     title={col.dica}
-                    onClick={() => ordenavel && setOrdem((o) => (o?.c === i ? (o.desc ? null : { c: i, desc: true }) : { c: i, desc: false }))}
-                    style={{ height: alturaCabecalho }}
-                    className={`sticky top-0 z-10 px-2 bg-fundo2 border-b border-r border-borda font-semibold text-center overflow-hidden whitespace-nowrap text-ellipsis select-none ${ordenavel ? 'cursor-pointer' : ''}`}
+                    onClick={() => {
+                      // Crescente, decrescente e volta à ordem original
+                      const proxima = (o: { c: number; desc: boolean } | null) => (o?.c === i ? (o.desc ? null : { c: i, desc: true }) : { c: i, desc: false });
+                      if (props.onOrdenar) {
+                        if (edicao && !confirmar()) return;
+                        props.onOrdenar(proxima(props.ordemExterna ?? null));
+                      } else if (ordenavel) setOrdem(proxima);
+                    }}
+                    onDragOver={(e) => {
+                      if (arrastada.current < 0) return;
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const depois = e.clientX > r.left + r.width / 2;
+                      if (soltarEm?.c !== i || soltarEm.depois !== depois) setSoltarEm({ c: i, depois });
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      soltarColuna(i, e.clientX > r.left + r.width / 2);
+                    }}
+                    style={{
+                      height: alturaCabecalho,
+                      boxShadow: soltarEm?.c === i ? `inset ${soltarEm.depois ? '-2px' : '2px'} 0 0 var(--color-realce)` : undefined,
+                    }}
+                    className={`sticky top-0 z-10 px-2 bg-fundo2 border-b border-r border-borda font-semibold text-center overflow-hidden whitespace-nowrap text-ellipsis select-none ${ordenavel || props.onOrdenar ? 'cursor-pointer' : ''}`}
                   >
-                    <div className="overflow-hidden text-ellipsis">
+                    {/* O título é a alça de arrastar a coluna (a borda direita continua sendo a da largura) */}
+                    <div
+                      draggable
+                      onDragStart={(e) => {
+                        arrastada.current = i;
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', col.titulo);
+                      }}
+                      onDragEnd={() => {
+                        arrastada.current = -1;
+                        setSoltarEm(null);
+                      }}
+                      className="overflow-hidden text-ellipsis"
+                    >
                       {col.titulo}
-                      {ordem?.c === i && (ordem.desc ? ' ▼' : ' ▲')}
+                      {ordemVista?.c === i && (ordemVista.desc ? ' ▼' : ' ▲')}
                     </div>
                     {duasLinhas && <div className="text-[11px] font-normal text-texto2 overflow-hidden text-ellipsis">{col.subtitulo || ' '}</div>}
                     <span
@@ -550,13 +618,11 @@ export const Grade = forwardRef<GradeApi, GradeProps>(function Grade(props, ref)
               ['Último registro', ChevronsRight, total],
             ] as const
           ).map(([dica, Icone, passo], i) => (
-            <button
+            <BotaoRodape
               key={dica}
-              type="button"
-              title={dica}
-              tabIndex={-1}
+              titulo={dica}
+              icone={Icone}
               disabled={!total}
-              onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
                 if (edicao && !confirmar()) return;
                 area.current?.focus();
@@ -564,18 +630,48 @@ export const Grade = forwardRef<GradeApi, GradeProps>(function Grade(props, ref)
                 else if (i === 3 && props.onUltimo) props.onUltimo();
                 else mover(passo, 0);
               }}
-              className="h-5 w-5 flex items-center justify-center rounded hover:bg-fundo hover:text-realce disabled:opacity-40 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
-            >
-              <Icone className="w-3.5 h-3.5" />
-            </button>
+            />
           ))}
         </span>
-        <span>{props.rodape ? props.rodape(posicaoFoco, total) : `Registro ${milhar(posicaoFoco)} de ${milhar(total)}`}</span>
-        <span className="ml-auto flex items-center gap-3">{props.rodapeExtra}</span>
+        <span className="shrink-0 whitespace-nowrap">{props.rodape ? props.rodape(posicaoFoco, total) : `Registro ${milhar(posicaoFoco)} de ${milhar(total)}`}</span>
+        {props.rodapeAcoes && (
+          <>
+            <span className="text-texto2/60">|</span>
+            <span className="flex items-center">{props.rodapeAcoes}</span>
+          </>
+        )}
+        <span className="ml-auto min-w-0 flex items-center gap-3">{props.rodapeExtra}</span>
       </div>
     </div>
   );
 });
+
+/**
+ * Botão só com ícone do rodapé da grade (navegação e ações). Não tira o foco da grade: a célula em edição continua
+ * aberta para quem for usar (o Salvar confirma ela antes de gravar).
+ */
+export const BotaoRodape: React.FC<{ titulo: string; icone: LucideIcon; onClick: () => void; disabled?: boolean; perigo?: boolean; girando?: boolean; cheio?: boolean }> = ({
+  titulo,
+  icone: Icone,
+  onClick,
+  disabled,
+  perigo,
+  girando,
+  cheio,
+}) => (
+  <button
+    type="button"
+    title={titulo}
+    tabIndex={-1}
+    disabled={disabled}
+    onMouseDown={(e) => e.preventDefault()}
+    onClick={onClick}
+    className={`h-5 w-5 flex items-center justify-center rounded hover:bg-fundo ${perigo ? 'hover:text-rose-600 dark:hover:text-rose-400' : 'hover:text-realce'} disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-inherit cursor-pointer disabled:cursor-default`}
+  >
+    {/* cheio: o ícone pintado por dentro (o ^ do Editar vira um ▲ de cantos redondos) */}
+    <Icone className={`w-3.5 h-3.5 ${girando ? 'animate-spin' : ''}`} fill={cheio ? 'currentColor' : 'none'} />
+  </button>
+);
 
 // ==========================================================
 // Editor da célula

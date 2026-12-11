@@ -8,12 +8,12 @@
  * Resultado da aba SQL: as linhas já vieram na consulta; Recarregar roda a consulta de novo.
  */
 import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { Check, ChevronUp, ClipboardPaste, Copy, CopyPlus, Loader2, Minus, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { Alvo, Campo, Conjunto, Feito, Valor, consulta, ehConjunto, escalar, executar, linhas as lerLinhas, texto } from '../lib/api';
 import { base64ParaBytes, bytesParaHex, ehBinario, ehGrande, ehNumero, exportarCsv, lerGrande, lit, milhar, novoIdApp, q, valoresEnum, FLAG } from '../lib/db';
 import { colsDiff } from '../lib/compareLogic';
 import { avisar, confirmar, confirmarDescarte } from '../lib/avisos';
-import type { ColunaGrade, GradeApi } from './Grade';
+import { BotaoRodape, type ColunaGrade, type GradeApi } from './Grade';
 import { GradeConjunto } from './GradeConjunto';
 import { Botao, Carregando, ItemMenu, MenuContexto } from './ui';
 
@@ -90,6 +90,9 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
   const buscando = useRef(false);
   /** Chave da última linha lida do banco (paginação) */
   const ultimaChave = useRef<Valor[] | null>(null);
+  /** Clique no título da coluna: a tabela vem do banco nessa ordem (paginada pela posição, não pela chave) */
+  const [ordem, setOrdem] = useState<{ c: number; desc: boolean } | null>(null);
+  const ordemPor = useRef<{ coluna: string; desc: boolean } | null>(null);
   const atual = useRef<Dados | null>(null);
   /** Estado e ref juntos: quem lê logo depois de alterar (Salvar confirmando a célula em edição) já vê o valor novo */
   const mudar = (fn: (d: Dados | null) => Dados | null) => {
@@ -119,14 +122,19 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
     deslocamento: number,
     quantos = PAGINA,
   ): Promise<Conjunto> => {
-    const chave = cols.filter((r) => r[2] === 'PRI').map((r) => r[0]);
+    const pkCols = cols.filter((r) => r[2] === 'PRI').map((r) => r[0]);
+    const o = ordemPor.current;
+    // ponytail: ordenada por coluna, pagina por OFFSET (fica lento lá pelo meio de tabelas de milhões de linhas)
+    const chave = o ? [] : pkCols;
     const valores = (vs: Valor[]) => vs.map((v) => (v === null ? 'NULL' : typeof v === 'object' ? (v.bin ? '0x' + bytesParaHex(base64ParaBytes(v.bin)) : "''") : lit(String(v)))).join(', ');
     // (a, b) > (x, y): continua de onde parou mesmo que linhas tenham sido incluídas ou excluídas no meio
     const ref = limite.depoisDe ? ['>', limite.depoisDe] as const : limite.antesDe ? ['<', limite.antesDe] as const : null;
     const onde = chave.length && ref ? ` WHERE (${chave.map(q).join(', ')}) ${ref[0]} (${valores(ref[1])})` : '';
     // Para trás (anteriores ou a última página): de trás para frente no banco e desvirada aqui
     const desc = chave.length > 0 && Boolean(limite.antesDe || limite.doFim);
-    const ordem = chave.length ? ` ORDER BY ${chave.map((c) => q(c) + (desc ? ' DESC' : '')).join(', ')}` : '';
+    // Na ordem por coluna, a chave desempata (senão o OFFSET pode repetir ou pular linhas entre as páginas)
+    const ordenar = o ? [o.coluna, ...pkCols.filter((c) => c.toLowerCase() !== o.coluna.toLowerCase())] : chave;
+    const ordem = ordenar.length ? ` ORDER BY ${ordenar.map((c) => q(c) + (desc || o?.desc ? ' DESC' : '')).join(', ')}` : '';
     const sql = `SELECT * FROM ${nomeTabela}${onde}${ordem} LIMIT ${quantos}${chave.length ? '' : ` OFFSET ${deslocamento}`}`;
     const c = await consulta(alvo, sql, undefined, quantos);
     return desc ? { ...c, linhas: c.linhas.slice().reverse() } : c;
@@ -202,12 +210,13 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
     const d = atual.current;
     if (!d || d.inicio <= 0 || buscando.current || resultado) return;
     const i0 = d.marcas.findIndex((m) => m !== 'N');
-    if (pk.length && i0 < 0) return;
+    const porChave = pk.length > 0 && !ordemPor.current;
+    if (porChave && i0 < 0) return;
     buscando.current = true;
     try {
       let c: Conjunto;
       let inicio: number;
-      if (pk.length) {
+      if (porChave) {
         const linha = d.origs[i0] ?? d.linhas[i0];
         c = await buscar(estrutura, { antesDe: pk.map((n) => linha[indiceDe(d.campos, n)] ?? null) }, 0);
         // O COUNT do Último pode ter mudado desde então: o começo de verdade é a página que veio incompleta
@@ -265,8 +274,8 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
             marcas: c.linhas.map((): Marca => ''),
             origs: c.linhas.map(() => null),
             // Sem chave, a página cortada pelo tamanho não chegou ao fim: o resto vem ao rolar
-            fim: pk.length > 0 || !c.truncado,
-            inicio: pk.length ? Math.max(0, n - c.linhas.length) : desloc,
+            fim: (pk.length > 0 && !ordemPor.current) || !c.truncado,
+            inicio: pk.length && !ordemPor.current ? Math.max(0, n - c.linhas.length) : desloc,
           },
         );
       } catch (e) {
@@ -278,6 +287,29 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
       }
     }
     setTimeout(() => grade.current?.focar((atual.current?.linhas.length ?? 1) - 1), 0);
+  };
+
+  /** Título da coluna clicado: lê a tabela de novo do começo, na ordem pedida */
+  const ordenar = async (o: { c: number; desc: boolean } | null) => {
+    const d = atual.current;
+    if (!d || buscando.current) return;
+    if (temAlteracoes() && !(await confirmarDescarte('Descartar alterações não salvas?'))) return;
+    const campo = o && d.campos[o.c];
+    ordemPor.current = campo ? { coluna: campo.coluna || campo.nome, desc: o.desc } : null;
+    setOrdem(campo ? o : null);
+    await carregar();
+  };
+
+  /** Desfaz tudo o que não foi salvo, sem ler a tabela de novo: tira as linhas incluídas e volta os valores do banco */
+  const descartar = async () => {
+    grade.current?.cancelarEdicao();
+    if (!temAlteracoes() || !(await confirmarDescarte('Descartar as alterações não salvas?'))) return;
+    mudar((d) => {
+      if (!d) return d;
+      const ficam = d.marcas.flatMap((m, i) => (m === 'N' ? [] : [i]));
+      return { ...d, linhas: ficam.map((i) => d.origs[i] ?? d.linhas[i]), marcas: ficam.map((): Marca => ''), origs: ficam.map(() => null) };
+    });
+    setInfo('Alterações descartadas.');
   };
 
   const recarregar = async () => {
@@ -428,11 +460,11 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
 
   useImperativeHandle(ref, () => ({ temAlteracoes, salvar, recarregar, exportarCsv: exportar }));
 
-  // Guarda os valores da linha (com o que estiver digitado e ainda não salvo) e a estrutura da tabela
-  const copiar = (l: number) => {
+  // Os valores da linha (com o que estiver digitado e ainda não salvo) e a estrutura da tabela
+  const registroDe = (l: number): typeof copiado => {
     const d = atual.current;
-    if (!d) return;
-    copiado = {
+    if (!d || l < 0 || l >= d.linhas.length) return null;
+    return {
       origem: `${banco}.${tabela}`,
       cols: estrutura,
       valores: estrutura.map((r) => {
@@ -440,15 +472,22 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
         return i >= 0 ? d.linhas[l][i] : null;
       }),
     };
-    setInfo('Registro copiado. Para colar: clique com o direito na grade da tabela de destino > Colar registro.');
+  };
+
+  const copiar = (l: number) => {
+    copiado = registroDe(l);
+    if (copiado) setInfo('Registro copiado. Para colar: clique com o direito na grade da tabela de destino > Colar registro.');
   };
 
   /**
    * Cola o registro copiado como linha nova, gravada só ao Salvar. A estrutura tem que ser igual (nome e tipo das
    * colunas, como na comparação de dados); chave primária, auto_increment e colunas calculadas não são copiadas.
+   * clonar: a linha atual desta tabela, sem mexer no registro copiado; também ficam vazias as colunas de índice
+   * único (UNI), que repetidas dariam erro de duplicidade ao Salvar.
    */
-  const colar = () => {
-    const c = copiado;
+  const colar = (clonar = false) => {
+    const c = clonar ? registroDe(focoLinha) : copiado;
+    const verbo = clonar ? 'clonado' : 'colado';
     if (!c || !atual.current) return;
     // A mesma tabela nos dois lados do colsDiff: só as colunas contam (pode colar em outra tabela de estrutura igual)
     const dif = colsDiff(c.cols.map((r) => [tabela, r[0], r[1]]), estrutura.map((r) => [tabela, r[0], r[1]]));
@@ -459,7 +498,7 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
       const nova = campos.map((): Valor => null);
       for (const r of estrutura) {
         const i = indiceDe(campos, r[0]);
-        if (r[2] === 'PRI' || /auto_increment/i.test(r[3]) || gerada(r[3])) {
+        if (r[2] === 'PRI' || (clonar && r[2] === 'UNI') || /auto_increment/i.test(r[3]) || gerada(r[3])) {
           puladas.push(r[0]);
           // Chave sem auto_increment nem valor gerado: quem cola preenche (o id_app já é gerado ao incluir)
           if (!preencher && r[3] === '' && i >= 0 && !(idApp && r[0].toLowerCase() === 'id_app')) preencher = r[0];
@@ -472,10 +511,10 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
     });
     if (em < 0) return;
     if (preencher) {
-      setInfo(`Registro colado: preencha ${preencher} e clique em Salvar.`);
+      setInfo(`Registro ${verbo}: preencha ${preencher} e clique em Salvar.`);
       const i = indiceDe(atual.current.campos, preencher);
       setTimeout(() => grade.current?.focar(em, i), 0);
-    } else setInfo(`Registro colado${puladas.length ? ' sem copiar ' + puladas.join(', ') : ''}: confira e clique em Salvar.`);
+    } else setInfo(`Registro ${verbo}${puladas.length ? ' sem copiar ' + puladas.join(', ') : ''}: confira e clique em Salvar.`);
   };
 
   const conjunto = useMemo<Conjunto | null>(() => (dados ? { campos: dados.campos, linhas: dados.linhas, truncado: false } : null), [dados]);
@@ -506,7 +545,7 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
 
   const itensMenu = (l: number): ItemMenu[] => [
     { texto: 'Copiar registro', icone: Copy, onClick: () => copiar(l), desabilitado: l < 0 },
-    { texto: 'Colar registro' + (copiado ? ` (de ${copiado.origem})` : ''), icone: ClipboardPaste, onClick: colar, desabilitado: !copiado || !editavel },
+    { texto: 'Colar registro' + (copiado ? ` (de ${copiado.origem})` : ''), icone: ClipboardPaste, onClick: () => colar(), desabilitado: !copiado || !editavel },
     '-',
     { texto: 'Incluir linha', icone: Plus, onClick: () => inserir(), desabilitado: !editavel },
     { texto: 'Excluir linha', icone: Trash2, onClick: () => void excluir(l), perigo: true, desabilitado: !editavel || l < 0 },
@@ -514,25 +553,36 @@ export const GradeDados = forwardRef<GradeDadosApi, GradeDadosProps>(function Gr
 
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="shrink-0 flex items-center gap-1 px-1 py-1 border-b border-borda">
-        <Botao icone={Save} onClick={() => void salvar()} ocupado={ocupado} disabled={!editavel} title="Grava as alterações pendentes">
-          {comAtalhos ? 'Salvar (Ctrl+S)' : 'Salvar'}
-        </Botao>
-        <Botao icone={RefreshCw} onClick={() => void recarregar()} disabled={ocupado}>
-          {comAtalhos ? 'Recarregar (F9)' : 'Recarregar'}
-        </Botao>
-        <Botao icone={Plus} onClick={() => inserir()} disabled={!editavel} title="Incluir linha (Insert)">
-          Incluir
-        </Botao>
-        <Botao icone={Trash2} onClick={() => void excluir(focoLinha)} disabled={!editavel || focoLinha < 0} title="Excluir a linha atual">
-          Excluir
-        </Botao>
-        <span className="ml-2 min-w-0 truncate text-xs text-texto2">
-          {info || (!editavel ? 'Tabela sem chave primária no resultado: só leitura.' : '')}
-        </span>
-      </div>
       <GradeConjunto
+        rodapeAcoes={
+          <>
+            <BotaoRodape titulo="Incluir linha (Insert)" icone={Plus} onClick={() => inserir()} disabled={!editavel} />
+            <BotaoRodape
+              titulo="Clonar a linha atual (sem os campos chave)"
+              icone={CopyPlus}
+              onClick={() => colar(true)}
+              disabled={!editavel || focoLinha < 0 || dados.marcas[focoLinha] === 'E'}
+            />
+            <BotaoRodape titulo="Editar a célula atual (F2)" icone={ChevronUp} cheio onClick={() => grade.current?.editarFoco()} disabled={!editavel || focoLinha < 0} />
+            <BotaoRodape
+              titulo={comAtalhos ? 'Salvar as alterações pendentes (Ctrl+S)' : 'Salvar as alterações pendentes'}
+              icone={ocupado ? Loader2 : Check}
+              girando={ocupado}
+              onClick={() => void salvar()}
+              disabled={!editavel || ocupado}
+            />
+            <BotaoRodape titulo="Descartar as alterações não salvas" icone={X} onClick={() => void descartar()} disabled={!editavel || ocupado} />
+            <BotaoRodape titulo="Excluir a linha atual" icone={Minus} perigo onClick={() => void excluir(focoLinha)} disabled={!editavel || focoLinha < 0} />
+            <BotaoRodape titulo={comAtalhos ? 'Recarregar (F9)' : 'Recarregar'} icone={RefreshCw} onClick={() => void recarregar()} disabled={ocupado} />
+          </>
+        }
+        rodapeExtra={
+          <span className="truncate">{info || (!editavel ? 'Tabela sem chave primária no resultado: só leitura.' : '')}</span>
+        }
         refGrade={grade}
+        ordenavel={Boolean(resultado)}
+        ordemExterna={resultado ? undefined : ordem}
+        onOrdenar={resultado ? undefined : (o) => void ordenar(o)}
         conjunto={conjunto}
         extra={extra}
         editavel={editavel}

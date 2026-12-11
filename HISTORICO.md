@@ -2,6 +2,13 @@
 
 Mais recente primeiro. PATCH a cada envio ao GitHub; MAJOR/MINOR só quando pedido.
 
+## 0.0.12 — 2026-12-10
+
+- Dados da tabela: os botões Incluir, Clonar, Editar, Gravar, Descartar, Excluir e Recarregar saíram da barra de cima e viraram ícones no rodapé, depois de "Registro x de y" e de um "|" (+ ⧉ ▲ ✓ X − ↻). Clonar cria uma linha nova com os valores da atual, sem os campos chave (chave primária, auto_increment, calculados e únicos); Descartar desfaz o que não foi salvo sem ler a tabela de novo.
+- Grades: clicar no título da coluna ordena crescente, decrescente e volta à ordem original. Nos dados da tabela a ordem vem do banco (vale para a tabela inteira, com Primeiro, Último e a rolagem); nos resultados de consulta, na tela.
+- Grades: as colunas podem ser arrastadas pelo título para mudar de posição.
+- Listas (select): seta no padrão dos apps BMsoft, chevron fino cinza que gira com a lista aberta, no lugar do triângulo preto.
+
 ## 0.0.11 — 2026-12-09
 
 - Explorador: digitar o começo do nome localiza o primeiro item da lista que começa com ele (como no Explorer do Windows). As letras digitadas em sequência formam o texto ("sys" vai para a primeira tabela sys...), procurado entre os itens do mesmo nível; com uma pasta aberta e selecionada, dentro dela. O texto aparece no canto do explorador enquanto se digita.

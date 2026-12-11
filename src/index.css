@@ -115,6 +115,28 @@ body {
   /* O base-select vira flex com o texto no topo: centraliza na altura do campo */
   select:not([multiple], .sem-barra) {
     align-items: center;
+    column-gap: 6px; /* espaço mínimo entre o texto e a seta */
+  }
+  /* Seta: chevron fino cinza no lugar do triângulo preto, encostada à direita; escurece no hover e gira com a lista aberta */
+  select:not([multiple], .sem-barra)::picker-icon {
+    content: '';
+    width: 14px;
+    height: 14px;
+    margin-left: auto;
+    flex-shrink: 0;
+    background-color: #a8a29e;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate 0.15s;
+  }
+  select:not([multiple], .sem-barra):hover::picker-icon {
+    background-color: #57534e;
+  }
+  .dark select:not([multiple], .sem-barra):hover::picker-icon {
+    background-color: #d6d3d1;
+  }
+  /* :open em regra separada: numa lista de seletores, o navegador que não o conhece derruba a regra inteira */
+  select:not([multiple], .sem-barra):open::picker-icon {
+    rotate: 180deg;
   }
   select:not([multiple], .sem-barra)::picker(select) {
     border: 1px solid rgba(120, 113, 108, 0.35);
